@@ -20,4 +20,6 @@ The sigscanner could scan then for our legitimate functions instead, and follow 
 
 Therefore, calling _mm_protect on the .text pages where those functions reside is also recommended to protect them
 
+To bypass this, you can query the RIP register of a legitimate thread and check in what page they land, bypassing the shadow memory. Therefore, shadow threads could be used too: clone exactly the behavior of the function you want to protect in one stub and spawn several threads with the same TLS state, properties, etc as the original thread executing that stub; each thread will write write to its shadow page and write the same contents as the original thread, and shadow threads should be created exactly at the same time as the original thread. Remove the memcmp comparison from above and only leave the page guard logic, whitelisting writes if the thread start address is one of our shadow threads or the original thread. Combine it by moving pages around (breaking runtime offsets) and encrypting/decrypting memory
+
 The only thing that remains is protecting the detection logic itself, which goes out of scope: Obfuscating and virtualizing the detection routines, check that no other VEH is installed or that our stubs have not been modified, prevent thread hijacking and suspension, etc
