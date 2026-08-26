@@ -105,24 +105,72 @@ static __force_inline int _mm_compare_shadows(void* original, void** clones, int
     return 0;
 }
 
+static _inline uintptr_t _mm_get_module(uintptr_t module_base) {
+    if (module_base == 0) {
+        return 0;
+    }
+
+    __try {
+        PIMAGE_DOS_HEADER dos_header = (PIMAGE_DOS_HEADER)module_base;
+        if (dos_header->e_magic == IMAGE_DOS_SIGNATURE) {
+            PIMAGE_NT_HEADERS nt_headers = (PIMAGE_NT_HEADERS)(module_base + dos_header->e_lfanew);
+            if (nt_headers->Signature == IMAGE_NT_SIGNATURE) {
+                return module_base + nt_headers->OptionalHeader.SizeOfImage;
+            }
+        }
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return 0;
+}
+
 static __force_inline void* _mm_create_shadows(uintptr_t reference_addr, bool search_higher) {
     SYSTEM_INFO sys_info;
     GetSystemInfo(&sys_info);
     DWORD granularity = sys_info.dwAllocationGranularity;
     DWORD page_size = sys_info.dwPageSize;
+
+    MEMORY_BASIC_INFORMATION ref_mbi;
+    if (!VirtualQuery((LPCVOID)reference_addr, &ref_mbi, sizeof(ref_mbi))) {
+        return ((void*)0);
+    }
+
+    DWORD original_protect = ref_mbi.Protect;
+    uintptr_t module_base = (uintptr_t)ref_mbi.AllocationBase;
+    uintptr_t module_end = _mm_get_module(module_base);
+
+    if (module_end > module_base) {
+        for (uintptr_t target = module_base; target < module_end; target += granularity) {
+            MEMORY_BASIC_INFORMATION mbi;
+            if (VirtualQuery((LPCVOID)target, &mbi, sizeof(mbi))) {
+                if (mbi.State == MEM_FREE) {
+                    if (target + page_size <= module_end) {
+                        void* alloc = VirtualAlloc((LPVOID)target, page_size, MEM_COMMIT | MEM_RESERVE, original_protect);
+                        if (alloc) {
+                            return alloc;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     uintptr_t current = reference_addr - (reference_addr % granularity);
     for (int attempt = 1; attempt < 1000; ++attempt) {
-        uintptr_t target = search_higher ? (current + ((uintptr_t)attempt * (uintptr_t)granularity)) : (current - ((uintptr_t)attempt * (uintptr_t)granularity));
+        uintptr_t target = search_higher ?
+            (current + ((uintptr_t)attempt * (uintptr_t)granularity)) :
+            (current - ((uintptr_t)attempt * (uintptr_t)granularity));
+
         MEMORY_BASIC_INFORMATION mbi;
         if (VirtualQuery((LPCVOID)target, &mbi, sizeof(mbi))) {
             if (mbi.State == MEM_FREE) {
-                void* alloc = VirtualAlloc((LPVOID)target, page_size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+                void* alloc = VirtualAlloc((LPVOID)target, page_size, MEM_COMMIT | MEM_RESERVE, original_protect);
                 if (alloc) {
                     return alloc;
                 }
             }
         }
     }
+
     return NULL;
 }
 
